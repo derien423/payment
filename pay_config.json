@@ -1,0 +1,9 @@
+{
+  "comment": "每笔支付：branch 为 card/pp/stripe/gpay，cycle 为 Weekly/Monthly/Quarterly/Yearly，domain 可省略（默认 card/pp=xiaoxin002.top, stripe/gpay=zzytest.top）",
+  "items": [
+    { "branch": "card", "cycle": "Monthly", "domain": "xiaoxin002.top" },
+    { "branch": "pp", "cycle": "Weekly", "domain": "xiaoxin002.top" },
+    { "branch": "stripe", "cycle": "Yearly", "domain": "zzytest.top" },
+    { "branch": "gpay", "cycle": "Quarterly", "domain": "zzytest.top" }
+  ]
+}
