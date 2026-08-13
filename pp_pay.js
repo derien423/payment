@@ -13,14 +13,25 @@ const findPage = (browser, kw) => {
   for (const ctx of browser.contexts()) for (const p of ctx.pages()) if (p.url().includes(kw)) return p;
   return null;
 };
-const clickBtn = (page, ...texts) => page.evaluate((list) => {
-  const b = [...document.querySelectorAll('button,a,[role=button]')].find(x => {
-    const t = (x.innerText || '').trim();
-    return list.some(k => t.includes(k));
-  });
+// 多语言通用按钮匹配（不依赖账号映射，直接按界面文本匹配所有语言）
+const NEXT_RE = /下一[頁页]|下一步|Next|Continue|Suivant|Continuer|Weiter|weiter/i;
+const LOGIN_RE = /登入|登录|Log\s*In|Login|Se\s*connecter|Connexion|Anmelden|Einloggen|Ouvrir\s*une\s*session/i;
+const CONFIRM_RE = /Agree\s*and\s*Continue|Save\s*and\s*Continue|同意[並并]?繼續|同意[並并]?继续|Accepter\s*et\s*continuer|Zustimmen\s*und\s*weiter|Bestätigen|bestätigen|Fortfahren|確認|确认/i;
+const clickNext = (page) => page.evaluate((re) => {
+  const b = [...document.querySelectorAll('button,a,[role=button]')].find(x => re.test(x.innerText || ''));
   if (!b) return 'no btn';
   b.click(); return 'clicked';
-}, texts).catch(() => 'err');
+}, NEXT_RE).catch(() => 'err');
+const clickLogin = (page) => page.evaluate((re) => {
+  const b = document.querySelector('#btnLogin') || [...document.querySelectorAll('button,a,[role=button]')].find(x => re.test(x.innerText || ''));
+  if (!b) return 'no login btn';
+  b.click(); return 'clicked';
+}, LOGIN_RE).catch(() => 'err');
+const clickConfirm = (page) => page.evaluate((re) => {
+  const b = document.querySelector('#consentButton') || [...document.querySelectorAll('button,a,[role=button]')].find(x => re.test(x.innerText || ''));
+  if (!b) return 'no confirm btn';
+  b.click(); return 'clicked: ' + (b.innerText || '').trim().slice(0, 30);
+}, CONFIRM_RE).catch(() => 'err');
 
 (async () => {
   const browser = await chromium.connectOverCDP('http://127.0.0.1:9222');
@@ -33,7 +44,10 @@ const clickBtn = (page, ...texts) => page.evaluate((list) => {
   if (!page) { console.log('NO PAGE'); process.exit(1); }
   await page.waitForTimeout(2000);
 
-  // 登录处理（CDP insertText，适配中英文界面）
+  const PP_EMAIL = process.env.PP_EMAIL || 'sx-duanjuceshi@personal.example.com';
+  const PP_PASSWORD = process.env.PP_PASSWORD || 'Ye123456';
+
+  // 登录处理（CDP insertText）
   const hasEmail = await page.evaluate(() => !!document.querySelector('#email'));
   const hasPwd = await page.evaluate(() => !!document.querySelector('input[type=password]'));
   console.log('STATE:', JSON.stringify({ email: hasEmail, pwd: hasPwd, url: page.url().slice(0, 60) }));
@@ -48,60 +62,46 @@ const clickBtn = (page, ...texts) => page.evaluate((list) => {
   };
 
   if (hasEmail) {
-    await insert('#email', 'sx-duanjuceshi@personal.example.com');
+    await insert('#email', PP_EMAIL);
     await page.waitForTimeout(500);
-    // 邮箱步：点"下一頁/下一步/Next"（PayPal 繁体中文界面）
-    const r = await clickBtn(page, '下一頁', '下一步', 'Next');
+    // 邮箱步：点"下一步"（多语言）
+    const r = await clickNext(page);
     console.log('LOGIN1:', r);
     await page.waitForTimeout(3000);
   }
-  // 密码步：兼容"同页直接显示密码框"（邮箱密码同屏）和"分步（下一頁后出现密码框）"两种形态
+  // 密码步：兼容"同页直接显示密码框"和"分步（下一步后出现密码框）"两种形态
   const hasPwd2 = await page.evaluate(() => !!document.querySelector('input[type=password]'));
   if (hasPwd2) {
-    await insert('input[type=password]', 'Ye123456');
+    await insert('input[type=password]', PP_PASSWORD);
     await page.waitForTimeout(500);
     // 若邮箱和密码同页（未分步），先点登录；若仍在邮箱页则可能还需要再点一次登录
-    const r = await page.evaluate(() => {
-      const b = document.querySelector('#btnLogin') || [...document.querySelectorAll('button,a,[role=button]')].find(x => {
-        const t = (x.innerText || '').trim();
-        return t === '登入' || t === '登录' || t === 'Log In';
-      });
-      if (!b) return 'no login btn';
-      b.click(); return 'clicked';
-    }).catch(() => 'err');
+    const r = await clickLogin(page);
     console.log('LOGIN2:', r);
     await page.waitForTimeout(6000);
   } else {
-    // 邮箱步后未出现密码框：可能是同屏提交模式或页面状态未就绪，重试点下一頁
-    const r2 = await clickBtn(page, '下一頁', '下一步', 'Next');
+    // 邮箱步后未出现密码框：重试下一步
+    const r2 = await clickNext(page);
     console.log('LOGIN1B:', r2);
     await page.waitForTimeout(3000);
     const hasPwd3 = await page.evaluate(() => !!document.querySelector('input[type=password]'));
     if (hasPwd3) {
-      await insert('input[type=password]', 'Ye123456');
+      await insert('input[type=password]', PP_PASSWORD);
       await page.waitForTimeout(500);
-      const r3 = await page.evaluate(() => {
-        const b = document.querySelector('#btnLogin') || [...document.querySelectorAll('button,a,[role=button]')].find(x => {
-          const t = (x.innerText || '').trim();
-          return t === '登入' || t === '登录' || t === 'Log In';
-        });
-        if (!b) return 'no login btn';
-        b.click(); return 'clicked';
-      }).catch(() => 'err');
+      const r3 = await clickLogin(page);
       console.log('LOGIN2B:', r3);
       await page.waitForTimeout(6000);
     }
   }
   console.log('URL:', page.url().slice(0, 80));
 
-  // 审批页：确保选中 JD，点 Agree and Continue
+  // 审批页：确保选中 JD，点确认（多语言）
   await page.evaluate(() => {
     const els = [...document.querySelectorAll('button,a,[role=button],div,li,span')];
     const jd = els.find(e => { const t = (e.innerText || '').trim(); return t === 'JD' && e.children.length <= 2; });
     if (jd) { jd.click(); }
   }).catch(() => {});
   await page.waitForTimeout(800);
-  const r = await clickBtn(page, 'Agree and Continue', '同意并继续', 'Save and Continue');
+  const r = await clickConfirm(page);
   console.log('CONFIRM:', r);
   await page.waitForTimeout(8000);
   const urls = browser.contexts().map(c => c.pages().map(p => p.url().slice(0, 120))).flat();

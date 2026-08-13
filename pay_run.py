@@ -30,6 +30,7 @@ import os
 import time
 import json
 import re
+import random
 import subprocess
 import urllib.request
 
@@ -87,10 +88,53 @@ CYCLE_KEYS = {
     "Yearly": ("年", "yearly"),
 }
 
+# ===== 邮箱配置 =====
+# 各支付方式的默认邮箱（后缀）与默认密码
+DEFAULT_EMAILS = {
+    "card": "derien435@yopmail.com",
+    "pp": "sx-duanjuceshi@personal.example.com",
+    "stripe": "derien435@yopmail.com",
+    "gpay": "derien423@gmail.com",
+}
+DEFAULT_PASSWORDS = {
+    "pp": "Ye123456",
+    # gpay 默认密码已清空：手动输入时由用户输入，随机生成时用随机密码
+}
+# PayPal 随机邮箱池
+PP_EMAIL_POOL = [
+    "sx-duanjuceshi@personal.example.com",
+    "sx-duanjuceshi1@personal.example.com",
+    "sx-duanjuceshi2@personal.example.com",
+    "sx-duanjuceshi3@personal.example.com",
+    "sx-duanjuceshi5@personal.example.com",
+    "sx-duanjuceshi6@personal.example.com",
+    "sx-duanjuceshi7@personal.example.com",
+    "sx-duanjuceshi8@personal.example.com",
+    "sx-duanjuceshi10@personal.example.com",
+]
+# 各支付方式随机邮箱的后缀域名
+EMAIL_DOMAINS = {
+    "card": "yopmail.com",
+    "stripe": "yopmail.com",
+    "gpay": "gmail.com",
+}
 
-def run_node(script, *args):
+
+def gen_random_email(branch):
+    """生成随机邮箱：card/stripe/gpay 用纯数字随机前缀+原后缀；pp 从 PayPal 邮箱池随机选"""
+    if branch == "pp":
+        return random.choice(PP_EMAIL_POOL)
+    prefix = str(random.randint(100000000, 999999999))
+    domain = EMAIL_DOMAINS.get(branch, "yopmail.com")
+    return f"{prefix}@{domain}"
+
+
+def run_node(script, *args, env=None):
     cmd = ["node", os.path.join(SCRIPT_DIR, script)] + list(args)
-    r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=SCRIPT_DIR)
+    full_env = dict(os.environ)
+    if env:
+        full_env.update(env)
+    r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=SCRIPT_DIR, env=full_env)
     out = (r.stdout or "").strip()
     err = (r.stderr or "").strip()
     print(f"  [{script}] -> {out[:400]}")
@@ -240,8 +284,43 @@ def parse_config():
     return items
 
 
+def choose_email_mode():
+    """询问邮箱信息模式：随机信息 or 手动输入"""
+    print("\n== 邮箱信息模式 ==")
+    print("  1) 使用随机信息（默认）")
+    print("     - 信用卡/聚合/移动支付：随机前缀 + 原邮箱后缀")
+    print("     - PayPal：从 9 个沙箱邮箱中随机选一个")
+    print("  2) 自己输入邮箱信息（每笔支付单独询问邮箱/密码）")
+    m = input("选择 [1/2，回车=随机]: ").strip()
+    return "manual" if m == "2" else "random"
+
+
+def get_email_for_branch(branch, mode, idx, total):
+    """根据模式返回 (email, password)，mode='manual' 时交互询问"""
+    if mode == "random":
+        email = gen_random_email(branch)
+        password = DEFAULT_PASSWORDS.get(branch)
+        if branch == 'gpay' and not password:
+            password = 'Gpay' + str(random.randint(1000, 9999))
+        return email, password
+    # 手动输入模式
+    default_email = DEFAULT_EMAILS.get(branch, "")
+    print(f"\n--- 第 {idx}/{total} 笔 {branch.upper()} 邮箱信息 ---")
+    email = input(f"  邮箱 [回车=随机生成]: ").strip()
+    if not email:
+        email = gen_random_email(branch)
+    # 密码：仅移动支付(Gpay)手动输入；其他支付用默认
+    if branch == 'gpay':
+        pwd = input(f"  密码 [回车=随机]: ").strip()
+        if not pwd:
+            pwd = 'Gpay' + str(random.randint(1000, 9999))
+    else:
+        pwd = DEFAULT_PASSWORDS.get(branch)
+    return email, pwd
+
+
 def interactive_input():
-    """交互式逐个询问支付方式/周期/站点"""
+    """交互式逐个询问支付方式/周期/站点，每笔确认后单独询问邮箱和密码"""
     print("== 交互式输入支付计划（输入空行结束） ==")
     items = []
     while True:
@@ -255,8 +334,23 @@ def interactive_input():
             continue
         it = parsed[0]
         ans = input(f"  确认: {it['branch']} {it['cycle']} @ {it['domain']} (y/n): ").strip().lower()
-        if ans in ("y", "yes", ""):
-            items.append(it)
+        if ans not in ("y", "yes", ""):
+            continue
+        # 每笔单独询问邮箱（回车=随机生成）
+        email = input(f"  邮箱 [回车=随机生成]: ").strip()
+        if not email:
+            email = gen_random_email(it['branch'])
+        # 密码：仅移动支付(Gpay)需要手动输入；其他支付用默认密码
+        if it['branch'] == 'gpay':
+            password = input(f"  密码 [回车=随机]: ").strip()
+            if not password:
+                password = 'Gpay' + str(random.randint(1000, 9999))
+        else:
+            password = DEFAULT_PASSWORDS.get(it['branch'])
+        it['email'] = email
+        it['password'] = password
+        items.append(it)
+        print(f"  → 已记录: {it['branch']} / 邮箱 {email}" + (f" / 密码 {password}" if password else ""))
     return items
 
 
@@ -264,9 +358,12 @@ def navigate(domain):
     run_node("pay_reset.js", domain)
 
 
-def branch_pay(branch, cycle, domain):
+def branch_pay(branch, cycle, domain, email=None, password=None):
     print(f"\n=== 执行 {branch.upper()} {cycle} 于 {domain} ===")
+    env = {}
     if branch == "card":
+        if email:
+            env["CARD_EMAIL"] = email
         # A-1: 点击 "Debit or Credit Card" 支付按钮，跳转到 /shopping 表单页
         click_js = ('(function(){var b=[].slice.call(document.querySelectorAll(".van-button,button"))'
                     '.find(function(x){var t=(x.innerText||""); return t.indexOf("Debit or Credit Card")>=0});'
@@ -275,9 +372,13 @@ def branch_pay(branch, cycle, domain):
                     'return "clicked card btn"})()')
         print("  [card]", cdp_eval(click_js, domain))
         time.sleep(2)
-        run_node("card_pay.js")
+        run_node("card_pay.js", env=env)
         return
     if branch == "pp":
+        if email:
+            env["PP_EMAIL"] = email
+        if password:
+            env["PP_PASSWORD"] = password
         # B-1: 点击 PayPal 按钮，触发 before-authorization 并打开沙箱新标签页
         click_js = ('(function(){var b=document.querySelector("button.paypal-btn");'
                     'if(!b)return "no paypal btn";'
@@ -285,24 +386,35 @@ def branch_pay(branch, cycle, domain):
                     'return "clicked paypal"})()')
         print("  [pp]", cdp_eval(click_js, domain))
         time.sleep(4)
-        run_node("pp_pay.js")
+        run_node("pp_pay.js", env=env)
         return
     if branch == "stripe":
-        run_node("stripe_pay.js")
+        if email:
+            env["STRIPE_EMAIL"] = email
+        run_node("stripe_pay.js", env=env)
         return
     if branch == "gpay":
-        run_node("gpay_pay_cdp.js", domain)
+        if email:
+            env["GPAY_EMAIL"] = email
+        if password:
+            env["GPAY_PASSWORD"] = password
+        run_node("gpay_pay_cdp.js", domain, env=env)
         return
 
 
 def main():
     argv = sys.argv[1:]
     items = None
-    if argv and argv[0] in ("--config", "-c"):
+    if "--config" in argv or "-c" in argv:
+        email_mode = "random"
         items = parse_config()
     elif argv:
+        # 命令行模式：使用随机邮箱（可用环境变量覆盖）
+        email_mode = "random"
         items = parse_request(argv[0])
     else:
+        # 交互模式：输入支付方式时逐笔询问邮箱/密码，无需全局模式
+        email_mode = "random"
         items = interactive_input()
 
     if not items:
@@ -344,7 +456,14 @@ def main():
         run_node("pay_enter.js", domain)
         run_node("pay_trigger.js", domain)
         run_node("pay_cycle.js", cycle, domain)
-        branch_pay(branch, cycle, domain)
+        # 邮箱/密码：交互模式已在输入支付方式时记录到 it；命令行/--config 用随机生成
+        if "email" in it and it["email"]:
+            email = it["email"]
+            password = it.get("password")
+        else:
+            email, password = get_email_for_branch(branch, email_mode, idx + 1, total)
+        print(f"  [邮箱] {branch}: {email}" + (f" / 密码 {password}" if password else ""))
+        branch_pay(branch, cycle, domain, email=email, password=password)
         time.sleep(1)
         info = get_member_info(domain, retries=2)
         print(f"  [验收] {json.dumps(info, ensure_ascii=False)}")

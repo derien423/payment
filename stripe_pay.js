@@ -27,13 +27,14 @@ const { chromium } = require('./_pw_loader.js');
   }
   console.log('OVERLAY_READY:', ovReady);
   if (!ovReady) { console.log('NO OVERLAY'); await browser.close(); process.exit(1); }
-  await page.evaluate(() => {
+  const mail = process.env.STRIPE_EMAIL || 'derien435@yopmail.com';
+  await page.evaluate((m) => {
     const setVal = (i, v) => { const d = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value'); d.set.call(i, v); i.dispatchEvent(new Event('input',{bubbles:true})); i.dispatchEvent(new Event('change',{bubbles:true})); };
     const inp = document.querySelector('.stripe-overlay input.van-field__control');
-    if (inp) setVal(inp, 'derien435@yopmail.com');
+    if (inp) setVal(inp, m);
     const btn = document.querySelector('.stripe-overlay button');
     if (btn) ["pointerdown","mousedown","pointerup","mouseup","click"].forEach(t => btn.dispatchEvent(new MouseEvent(t,{bubbles:true,cancelable:true,view:window})));
-  });
+  }, mail);
   console.log('EMAIL SUBMITTED');
   // 等待 checkout.stripe.com 新标签页出现（最多 20s）
   let sp = null;

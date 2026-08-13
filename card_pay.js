@@ -16,12 +16,13 @@ const { chromium } = require('./_pw_loader.js');
     await page.waitForTimeout(1000);
   }
   console.log('FORM_READY:', ready);
-  await page.evaluate(() => {
+  const email = process.env.CARD_EMAIL || 'derien435@yopmail.com';
+  await page.evaluate((mail) => {
     const setVal = (i, v) => { const d = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value'); d.set.call(i, v); i.dispatchEvent(new Event('input',{bubbles:true})); i.dispatchEvent(new Event('change',{bubbles:true})); };
-    const map = { card_no:'4111 1111 1111 1111', email:'derien435@yopmail.com', phone:'12345678901', expire_date:'12/31', cvv:'123', zip:'12345', address:'123 Main St' };
+    const map = { card_no:'4111 1111 1111 1111', email: mail, phone:'12345678901', expire_date:'12/31', cvv:'123', zip:'12345', address:'123 Main St' };
     document.querySelectorAll('input').forEach(i => { if (i.name && map[i.name]) setVal(i, map[i.name]); });
     document.querySelectorAll('input:not([name])').forEach(i => { const ph = i.placeholder || ''; if (ph.indexOf('First')>=0) setVal(i,'Test'); else if (ph.indexOf('Last')>=0) setVal(i,'User'); });
-  });
+  }, email);
   await page.waitForTimeout(800);
   let chk = await page.evaluate(() => JSON.stringify([...document.querySelectorAll('.van-checkbox')].map(c => c.getAttribute('aria-checked'))));
   if (chk.indexOf('true') < 0) {

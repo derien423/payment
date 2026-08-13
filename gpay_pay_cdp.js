@@ -109,11 +109,11 @@ function detectAll() {
       const sendEval = (expr) => loginCdp ? loginCdp.send('Runtime.evaluate', { expression: expr }).catch(() => null) : Promise.resolve(null);
       const isChooser = await gp.evaluate(() => !!document.querySelector('[data-email]')).catch(() => false);
       if (isChooser) {
-        const r = await gp.evaluate(() => {
-          const el = document.querySelector('[data-email="derien423@gmail.com"]');
+        const r = await gp.evaluate((mail) => {
+          const el = document.querySelector('[data-email="' + mail + '"]');
           if (!el) return 'no account';
           el.click(); return 'clicked account';
-        });
+        }, GMAIL);
         console.log('CHOOSER:', r);
       }
       const hasId = await gp.evaluate(() => !!document.querySelector('#identifierId')).catch(() => false);
